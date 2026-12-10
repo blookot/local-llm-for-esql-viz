@@ -1,0 +1,8 @@
+FROM ornith-1.5:35b
+
+# sets the context window size to 8192
+PARAMETER num_ctx 262144
+# sets the temperature to add more creativity
+# PARAMETER temperature 0.8
+# sets the repeat_penalty to strongly to penalize repetitions
+# PARAMETER repeat_penalty 1.5

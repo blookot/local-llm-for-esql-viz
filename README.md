@@ -23,8 +23,11 @@ Let's bench local, private and free LLMs (deepseek, gemma4, gpt-4o, qwen...) to 
 
 ## Requirements
 
-Using local LLMs requires a strong hardware. I personnaly run it on a MacBook Pro (48GB RAM). I haven't tried GPUs (and I'm not sure how ollama handles it)...<br/>
-This demo has been tested on Elastic v9.5.4.
+Using local LLMs requires a strong hardware. <br/>
+I personnaly ran the bench below on a MacBook Pro (48GB total RAM, 25GB available RAM). I haven't tried GPUs (and I'm not sure how ollama handles it)...<br/>
+I would recommend running these LLMs on dedicated VMs/containers with 48GB available RAM minimum.
+
+This demo has been tested on Elastic v9.6.0.
 
 
 
@@ -49,25 +52,48 @@ Run this in your terminal:
 ```sh
 git clone https://github.com/elastic/start-local
 cd start-local
-./start-local.sh -v 9.5.6
+./start-local.sh -v 9.6.0
 ```
 
 Do capture the output of the script, specially the elastic password! and use it to [connect to Kibana](http://localhost:5601).
 
+If you have issues capturing the password, you may reset it with the following command:
+
+```sh
+docker compose exec elasticsearch bin/elasticsearch-reset-password -u elastic -b
+```
+
 
 ## Setup a local LLM
 
-Download & install [ollama](https://github.com/ollama/ollama) for your platform.<br/>
+Download & install [ollama](https://github.com/ollama/ollama) for your platform.
+
+One parameter will help run large models better: the context length. Here are a few recommendations regarding context length:
+1. should be increased beyond the default context lenght (2048 tokens) of ollama
+2. should be set according to the available RAM (see [explanation](https://www.serverman.co.uk/ai/ollama/ollama-context-window/#what-is-ollamas-default-context-window))
+3. can be set for all models (with an env var) or per model (using Modelfile) (see [explanation](https://www.serverman.co.uk/ai/ollama/ollama-context-window/#three-ways-to-increase-the-ollama-context-window))
+4. should not be set beyond the model context length (see context length of each model below).
+
+To start ollama, you may use a few environment variables (see [full list](https://modelpiper.com/blog/ollama-environment-variables)):
+* `OLLAMA_CONTEXT_LENGTH` to increase the context length for all models (system wide) to at least 32k tokens
+* `OLLAMA_KEEP_ALIVE` to increase the time a model is kept hot
+
+```sh
+OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+```
+
 Get the models you want from the [ollama library](https://ollama.com/library?sort=latest) that have the 'tools' and 'thinking' tags.<br/>
 Here is the list of models used in the bench below:
-* deepseek-r1
-* deepseek-r1:14b
-* gemma4
-* gpt-4o
-* ornith-1.5:35b
-* qwen3
-* qwen3.5
-* qwen3.8
+
+| Model | Nb params | Context |
+| --- | --- | --- |
+| [Deepseek r1](https://ollama.com/library/deepseek-r1) | 14B | 128K |
+| [Qwen 3](https://ollama.com/library/qwen3) | 8B | 40K |
+| [Gemma 4](https://ollama.com/library/gemma4) | 4B | 128K |
+| [GPT-OSS](https://ollama.com/library/gpt-oss) | 20B | 128K |
+| [Qwen 3.5](https://ollama.com/library/qwen3.5) | 9B | 256K |
+| [Qwen 3.8](https://ollama.com/library/qwen3.8) | 25B | 256K |
+| [Ornith 1.5](https://ollama.com/library/ornith-1.5) | 35B | 256K |
 
 You may start with qwen 3.5 which provided good results (see results section below).
 
@@ -76,7 +102,13 @@ ollama pull qwen3.5
 ollama ls
 ```
 
-Test your new LLM (setting the model to the model you chose of course, mistral in my example):
+If you want to increase the context length of a specific model (ornith for example that was trained with a 256K context window), you need to customize the `num_ctx` value in the Modelfile and attach it to the model:
+
+```sh
+ollama create ornith-1.5:35b -f Modelfile-ornith-1.5:35b
+```
+
+Test your new LLM (setting the model to the model you chose of course, qwen3.5 in my example):
 
 ```sh
 curl http://localhost:11434/v1/chat/completions \
@@ -126,17 +158,22 @@ Now, click the Elastic logo at the top left of the screen, "Try sample data", ex
 Connectors are handled by Kibana, which in our case, is executed inside a container and needs to interact with ollama, executed on the host. For Kibana to reach ollama, we will need to use the following host: `host.docker.internal`<br/>
 Note: the connector is expecting an API Key configured to work. Ollama doesn't provide this feature so you can enter a random string and save the connector.
 
-Go to Kibana > Stack Management > Model Management > External Inference > Create connector > OpenAI (or follow [this link](http://localhost:5601/app/management/modelManagement/inference_endpoints)).
+Go to Kibana > Stack Management > Model Management > External Inference (or follow [this link](http://localhost:5601/app/management/modelManagement/inference_endpoints)). Then click Add endpoint and select 'OpenAI' in the list (not 'Azure OpenAI'!).
 
-Configuring the connector like this (example for qwen3.5):
+Configure the connector like this (example for qwen3.5):
 * APIkey: `whatever`
-* model ID : `qwen3.5`
+* model ID: `qwen3.5`
 * model task type: `chat_completion`
 * URL (under more options): `http://host.docker.internal:11434/v1/chat/completions`
+* Inference endpoint ID: `qwen3.5`
+
+You will need to create one connector per model you will want to try.
 
 ## GenAI settings
 
 Open the [GenAI settings](http://localhost:5601/app/management/ai/genAiSettings), activate "Token usage tracking". And at the bottom, install "Elastic documentation" (although I'm not sure it helped!).
+
+Under Agent Builder traces, enable "Collect conversation traces", click "Install dashboard" and enable all includes in the "Advanced privacy settings". You will then be able to go to Discover, add the `traces-agent_builder.otel-*` data view to check the agent logs.
 
 
 # Test!
@@ -146,28 +183,28 @@ We will test several local LLMs to read indices, generate & execute requests, bu
 
 ## Conversation
 
-Now, open the [agent panel](http://localhost:5601/app/agent_builder/agents) from the left menu.<br/>
+Now, open the [Agents panel](http://localhost:5601/app/agent_builder/agents) from the left menu.<br/>
 Here is a list of questions (in French to test multi-lingual support as well!) you may try:
 * Vois-tu mon index de sample data logs ?
-* Il s'agit bien de l'index '.ds-kibana_sample_data_logs-2026.11.10-000001'. Combien cet index a-t-il de documents ?
-* Peux-tu générer la requête ES|QL donnant un histogramme du nombre de requêtes depuis 1 semaine ?
-* Peux-tu faire la même chose mais en stacked histogram en affichant le nombre de requêtes par code réponse (2xx, 4xx...) ?
-* Peux-tu générer tout un dashboard sur ces données de log ?
+* Il s'agit bien de l'index '.ds-kibana_sample_data_logs-*'. Combien cet index a-t-il de documents ?
+* Peux-tu générer et exécuter la requête ES|QL du nombre de requêtes depuis 1 semaine, avec une centaine de points au moins ?
+* Peux-tu faire la même chose mais en stacked histogram en affichant le nombre de requêtes par code réponse (2xx, 4xx...), toujours avec une centaine de points au moins ?
+* Peux-tu générer tout un dashboard complet sur ces données de log ?
 
 
 ## Results
 
 A quick recap first. Details are hereunder.
 
-| Model | Nb params | Index list | Doc count | ES\|QL gen | Viz gen | Dashboard gen |
-| --- | --- | --- | --- | --- | --- | --- |
-| Deepseek r1 | 14B | - | - |  |  |  |
-| Qwen 3 | 8B | - | - | - |  |  |
-| Gemma 4 | 4B | - | - | - |  |  |
-| GPT-OSS | 20B | - | - | - |  |  |
-| Qwen 3.5 | 9B | ++ | ++ | ++ | ++ | - |
-| Qwen 3.8 | 25B | ++ | ++ | ++ | + | - |
-| Ornith 1.5 | 35B | ++ | ++ | ++ | ++ | - |
+| Model | Nb params | Context | Index list | Doc count | ES\|QL gen | Viz gen | Dashboard gen |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [Deepseek r1](https://ollama.com/library/deepseek-r1) | 14B | 128K | - | - |  |  |  |
+| [Qwen 3](https://ollama.com/library/qwen3) | 8B | 40K | - | - | - |  |  |
+| [Gemma 4](https://ollama.com/library/gemma4) | 4B | 128K | - | - | - |  |  |
+| [GPT-OSS](https://ollama.com/library/gpt-oss) | 20B | 128K | - | - | - |  |  |
+| [Qwen 3.5](https://ollama.com/library/qwen3.5) | 9B | 256K | ++ | ++ | ++ | ++ | - |
+| [Qwen 3.8](https://ollama.com/library/qwen3.8) | 25B | 256K | ++ | ++ | ++ | + | - |
+| [Ornith 1.5](https://ollama.com/library/ornith-1.5) | 35B | 256K | ++ | ++ | ++ | ++ | - |
 
 
 I'll start by the models that didn't quite work.
@@ -229,7 +266,10 @@ It did eventually manage to make the line chart but the first attemps only showe
 When I asked for the stacked histogram (by response code), it reached the 3-minute timeout:
 ![Qwen3.8 timeout](./img/qwen3.8-timeout.png)
 
-To solve this timeout issue, you may allocate more hardware of course. I also [asked to be able to set a custom timeout](https://github.com/elastic/kibana/issues/304445).
+And I'm really sad I couldn't get a dashboard (from the dashboard generation skill) due to a "request timeout" error :-/ <br/>
+Of course, allocating appropriate hardware (48+GB available RAM) should greatly help!<br/>
+I'm still trying to find the right setting to customize this timeout (see [github issue](https://github.com/elastic/kibana/issues/304445))...
+
 
 Finally, [Ornith 1.5](https://ollama.com/library/ornith-1.5) also did great finding the index and counting the docs:
 ![Ornith 1.5 index](./img/ornith-1.5.png)
@@ -240,11 +280,7 @@ The line chart also required that I specify about 60 points to get it right:
 The stacked histogram worked like a charm:
 ![Ornith 1.5 stacked histogram](./img/ornith-stack.png)
 
-And I'm really sad I could try the dashboard generation due to a token limit:
-![Ornith 1.5 token limit](./img/ornith-stack.png)
-
-I didn't find a way to bypass it so I [asked to be able to set a custom token limit](https://github.com/elastic/kibana/issues/304458).
-
+And when trying the dashboard generation, I had the same [timeout issue](https://github.com/elastic/kibana/issues/304445) :-(
 
 
 ## Bonus
@@ -257,8 +293,9 @@ You may check token usage via [this dashboard](http://localhost:5601/app/dashboa
 When tests are done, you may stop the stack and possibly delete it.
 
 ```sh
-./elastic-start-local/stop.sh
-./elastic-start-local/uninstall.sh
+start-local/elastic-start-local/stop.sh
+start-local/elastic-start-local/uninstall.sh
+rm -rf start-local
 ```
 
 # Authors
